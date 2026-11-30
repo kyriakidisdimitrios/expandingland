@@ -87,6 +87,28 @@
       debugEl.textContent += msg + '\n';
     }
 
+    /*
+     * The game pages that open this login. Legend Mod sends state = "<page origin>|<nonce>"
+     * (agar-auth.js). The code goes only to that exact origin, with the nonce, which the game
+     * checks against the one it made: a page that opens the Discord URL itself gets nothing.
+     */
+    var ALLOWED_ORIGINS = [
+      'https://www.legendmod.ml',
+      'https://legendmod.ml',
+      'https://jimboy3100.github.io',
+      'https://expanding.land',
+      'https://www.expanding.land'
+    ];
+    function parseDiscordState(state) {
+      if (typeof state !== 'string') return null;
+      var i = state.indexOf('|');
+      if (i <= 0) return null;
+      var origin = state.slice(0, i), nonce = state.slice(i + 1);
+      if (ALLOWED_ORIGINS.indexOf(origin) === -1) return null;
+      if (!/^[A-Za-z0-9_-]{8,128}$/.test(nonce)) return null;
+      return { origin: origin, nonce: nonce };
+    }
+
     (function() {
       dbg('Callback page loaded on: ' + window.location.origin);
 
@@ -103,7 +125,13 @@
         return;
       }
 
-      dbg('Got authorization code! Length=' + code.length);
+      var state = parseDiscordState(urlParams.get('state'));
+      if (!state) {
+        showError('This login was not started by Legend Mod. Please try logging in again from the game.');
+        return;
+      }
+
+      dbg('Got authorization code! Length=' + code.length + ', for ' + state.origin);
 
       /* Build Discord user data — the code IS the token for our system */
       var discordData = {
@@ -112,7 +140,8 @@
         globalName: 'Discord User',
         avatar: '',
         email: '',
-        token: code
+        token: code,
+        nonce: state.nonce
       };
       var msg = { type: 'legendmod_discord_login', data: discordData };
 
@@ -138,15 +167,16 @@
         dbg('localStorage failed: ' + e.message);
       }
 
-      /* Method 2: postMessage to opener (may be the iframe or parent) */
+      /* Method 2: postMessage to opener (may be the iframe or parent), only to the origin
+       * that started the login: the browser drops it for any other page */
       if (window.opener) {
         try {
-          window.opener.postMessage(msg, '*');
+          window.opener.postMessage(msg, state.origin);
           dbg('postMessage sent to opener!');
-          /* Also try reaching iframes inside the opener */
+          /* Also try reaching game frames inside the opener (the same origin only) */
           try {
             for (var i = 0; i < window.opener.frames.length; i++) {
-              window.opener.frames[i].postMessage(msg, '*');
+              window.opener.frames[i].postMessage(msg, state.origin);
             }
             dbg('postMessage sent to ' + window.opener.frames.length + ' frame(s)');
           } catch(e2) {
