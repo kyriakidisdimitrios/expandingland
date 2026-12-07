@@ -20,8 +20,19 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
         if let url = launchOptions?[.url] as? URL {
             controller.openExternalEntry(url: url)
+        } else if let shortcut = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
+            controller.openShortcut(type: shortcut.type)
         }
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        let handled = rootController?.openShortcut(type: shortcutItem.type) ?? false
+        completionHandler(handled)
     }
 
     func application(

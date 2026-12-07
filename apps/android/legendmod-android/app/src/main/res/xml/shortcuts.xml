@@ -24,4 +24,16 @@
             android:targetClass="ml.legendmod.android.MainActivity"
             android:data="https://expanding.land/" />
     </shortcut>
+    <shortcut
+        android:shortcutId="lmmobile_play"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_play_short"
+        android:shortcutLongLabel="@string/shortcut_play_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="ml.legendmod.android"
+            android:targetClass="ml.legendmod.android.MainActivity"
+            android:data="https://www.legendmod.ml/play.html" />
+    </shortcut>
 </shortcuts>

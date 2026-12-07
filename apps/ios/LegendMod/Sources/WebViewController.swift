@@ -12,6 +12,12 @@ final class WebViewController: UIViewController,
     private static let agarioURL = URL(string: "https://agar.io/")!
     private static let storagePrefix = "lmx_ext_"
     private static let bridgeHandlerName = "lmxBridge"
+    private static let nativeHandlerName = "lmxNativeBridge"
+
+    private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
+    private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
+    private let heavyHaptic = UIImpactFeedbackGenerator(style: .heavy)
+    private let selectionHaptic = UISelectionFeedbackGenerator()
 
     private var webView: WKWebView!
     private var popupController: UIViewController?
@@ -44,7 +50,12 @@ final class WebViewController: UIViewController,
 
         loadBundledScripts()
         setupWebView()
+        registerDeviceMonitors()
         loadInitialPage()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     private func loadBundledScripts() {
@@ -67,6 +78,11 @@ final class WebViewController: UIViewController,
     private func setupWebView() {
         let ucc = WKUserContentController()
         ucc.add(self, name: Self.bridgeHandlerName)
+        ucc.add(self, name: Self.nativeHandlerName)
+
+        let nativeSource = buildNativeHelperScript()
+        let nativeScript = WKUserScript(source: nativeSource, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        ucc.addUserScript(nativeScript)
 
         if !scriptShim.isEmpty && !scriptContent.isEmpty {
             let guardSource = """
@@ -131,6 +147,24 @@ final class WebViewController: UIViewController,
         }
     }
 
+    @discardableResult
+    func openShortcut(type: String) -> Bool {
+        let target: URL?
+        switch type {
+        case "ml.legendmod.ios.agario":
+            target = URL(string: "https://agar.io/")
+        case "ml.legendmod.ios.expandingland":
+            target = URL(string: "https://expanding.land/")
+        case "ml.legendmod.ios.lmmobile":
+            target = URL(string: "https://www.legendmod.ml/play.html")
+        default:
+            target = nil
+        }
+        guard let url = target else { return false }
+        openExternalEntry(url: url)
+        return true
+    }
+
     func handleAppBackgrounded() {
         webView?.evaluateJavaScript(
             "try{window.dispatchEvent(new Event('blur'));if(window._lmMobileFeedStop)window._lmMobileFeedStop();if(window.__lmVanillaReleaseHeld)window.__lmVanillaReleaseHeld();if(window.application&&window.application.macroFeed)window.application.macroFeed(false);}catch(e){}",
@@ -141,17 +175,139 @@ final class WebViewController: UIViewController,
     func handleAppForegrounded() {
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         setNeedsStatusBarAppearanceUpdate()
+        pushDeviceStateToWeb()
+    }
+
+    // MARK: - Native Haptics & Device Power/Thermal Telemetry
+
+    private func registerDeviceMonitors() {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        lightHaptic.prepare()
+        mediumHaptic.prepare()
+        heavyHaptic.prepare()
+        selectionHaptic.prepare()
+
+        let nc = NotificationCenter.default
+        let names: [Notification.Name] = [
+            Notification.Name.NSProcessInfoPowerStateDidChange,
+            ProcessInfo.thermalStateDidChangeNotification,
+            UIDevice.batteryLevelDidChangeNotification,
+            UIDevice.batteryStateDidChangeNotification
+        ]
+        for n in names {
+            nc.addObserver(self, selector: #selector(handleDeviceTelemetryChanged), name: n, object: nil)
+        }
+    }
+
+    @objc private func handleDeviceTelemetryChanged() {
+        pushDeviceStateToWeb()
+    }
+
+    private func buildDeviceStateDict() -> [String: Any] {
+        let thermalStr: String
+        switch ProcessInfo.processInfo.thermalState {
+        case .critical: thermalStr = "critical"
+        case .serious: thermalStr = "serious"
+        case .fair: thermalStr = "fair"
+        default: thermalStr = "nominal"
+        }
+        let rawLvl = UIDevice.current.batteryLevel
+        let batteryPct = rawLvl >= 0 ? Int((rawLvl * 100).rounded()) : -1
+        let st = UIDevice.current.batteryState
+        let charging = (st == .charging || st == .full)
+        return [
+            "platform": "ios",
+            "lowPowerMode": ProcessInfo.processInfo.isLowPowerModeEnabled,
+            "thermalState": thermalStr,
+            "batteryPct": batteryPct,
+            "charging": charging
+        ]
+    }
+
+    private func buildDeviceStateJsonString() -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: buildDeviceStateDict()),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{\"platform\":\"ios\",\"lowPowerMode\":false,\"thermalState\":\"nominal\",\"batteryPct\":-1,\"charging\":false}"
+        }
+        return str
+    }
+
+    private func buildNativeHelperScript() -> String {
+        let stateJson = buildDeviceStateJsonString()
+        return """
+        (function(){
+            if(location.protocol!=='https:')return;
+            var h=(location.hostname||'').toLowerCase();
+            if(h!=='agar.io'&&h!=='www.agar.io'&&h!=='expanding.land'&&!h.endsWith('.expanding.land')&&h!=='www.legendmod.ml'&&h!=='legendmod.ml'&&h!=='jimboy3100.github.io')return;
+            window.__lmxDeviceState=\(stateJson);
+            if(window.lmxNative)return;
+            window.lmxNative={
+                platform:'ios',
+                haptic:function(kind){
+                    try{
+                        var h=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.\(Self.nativeHandlerName);
+                        if(h&&h.postMessage)h.postMessage({op:'haptic',kind:String(kind||'light')});
+                    }catch(e){}
+                },
+                getDeviceState:function(){
+                    return window.__lmxDeviceState||{platform:'ios',lowPowerMode:false,thermalState:'nominal',batteryPct:-1,charging:false};
+                }
+            };
+        })();
+        """
+    }
+
+    private func pushDeviceStateToWeb() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self,
+                  let host = self.webView?.url?.host,
+                  Self.isAllowedEntryHost(host) else { return }
+            let json = self.buildDeviceStateJsonString()
+            let js = "try{var s=\(json);window.__lmxDeviceState=s;if(typeof window.__lmxOnDeviceState==='function')window.__lmxOnDeviceState(s);}catch(e){}"
+            self.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func triggerNativeHaptic(kind: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            switch kind.lowercased() {
+            case "heavy":
+                self.heavyHaptic.impactOccurred()
+                self.heavyHaptic.prepare()
+            case "medium":
+                self.mediumHaptic.impactOccurred()
+                self.mediumHaptic.prepare()
+            case "selection":
+                self.selectionHaptic.selectionChanged()
+                self.selectionHaptic.prepare()
+            default:
+                self.lightHaptic.impactOccurred()
+                self.lightHaptic.prepare()
+            }
+        }
     }
 
     // MARK: - WKScriptMessageHandler (Strictly origin-checked to https://agar.io / www.agar.io main frame)
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == Self.bridgeHandlerName,
-              message.frameInfo.isMainFrame else { return }
+        guard message.frameInfo.isMainFrame else { return }
 
         let sec = message.frameInfo.securityOrigin
         let host = sec.host.lowercased()
-        guard sec.protocol == "https", (host == "agar.io" || host == "www.agar.io") else { return }
+        guard sec.protocol == "https" else { return }
+
+        if message.name == Self.nativeHandlerName {
+            guard Self.isAllowedEntryHost(host),
+                  let body = message.body as? [String: Any],
+                  (body["op"] as? String) == "haptic" else { return }
+            let kind = body["kind"] as? String ?? "light"
+            triggerNativeHaptic(kind: kind)
+            return
+        }
+
+        guard message.name == Self.bridgeHandlerName,
+              (host == "agar.io" || host == "www.agar.io") else { return }
 
         guard let body = message.body as? [String: Any],
               let op = body["op"] as? String,

@@ -24,9 +24,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ml.legendmod.ios
         PRODUCT_NAME: LegendMod
-        MARKETING_VERSION: "3.2.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "3.3.0"
+        CURRENT_PROJECT_VERSION: "10"
         INFOPLIST_FILE: LegendMod/Info.plist
+        CODE_SIGN_ENTITLEMENTS: LegendMod/LegendMod.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: "NO"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"

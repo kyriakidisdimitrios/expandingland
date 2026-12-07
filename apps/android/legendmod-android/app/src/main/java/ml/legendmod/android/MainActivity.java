@@ -4,20 +4,27 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslError;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.os.PowerManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.text.TextUtils;
 import android.util.Base64;
 import android.view.View;
@@ -100,6 +107,7 @@ public class MainActivity extends Activity {
     private String scriptContent;
     private String scriptVanillaControls;
 
+    private BroadcastReceiver powerReceiver;
     private long lastBackPressMs = 0L;
 
     @Override
@@ -116,6 +124,7 @@ public class MainActivity extends Activity {
         configureCookiesAndStorage();
         configureWebViewSettings();
         configurePredictiveBackGuard();
+        registerPowerMonitor();
         applyImmersiveFullscreen();
 
         webView.loadUrl(resolveInitialUrl(getIntent()));
@@ -259,6 +268,9 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                if (isTrustedExportUrl(url) && !isAuthOrChallengePath(url)) {
+                    injectNativeTelemetryHelper(view);
+                }
                 if (isAgarioHost(url) && !isAuthOrChallengePath(url)) {
                     injectExtensionBootstrap(view);
                 }
@@ -267,6 +279,9 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (url != null) {
+                    if (isTrustedExportUrl(url) && !isAuthOrChallengePath(url)) {
+                        injectNativeTelemetryHelper(view);
+                    }
                     hideGoogleLoginInPage(view);
                     if (isAgarioHost(url) && !isAuthOrChallengePath(url)) {
                         if (url.toLowerCase(Locale.US).contains("/normal")) {
@@ -790,8 +805,128 @@ public class MainActivity extends Activity {
         handleBackNavigation();
     }
 
+    private void registerPowerMonitor() {
+        if (powerReceiver != null) return;
+        powerReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                pushDeviceStateToWeb();
+            }
+        };
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_BATTERY_CHANGED);
+            filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(powerReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(powerReceiver, filter);
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private JSONObject buildDeviceStateJson() {
+        JSONObject st = new JSONObject();
+        try {
+            st.put("platform", "android");
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            boolean lowPower = pm != null && pm.isPowerSaveMode();
+            String thermal = "nominal";
+            if (pm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                int ts = pm.getCurrentThermalStatus();
+                if (ts >= PowerManager.THERMAL_STATUS_CRITICAL) thermal = "critical";
+                else if (ts == PowerManager.THERMAL_STATUS_SEVERE) thermal = "serious";
+                else if (ts == PowerManager.THERMAL_STATUS_MODERATE) thermal = "fair";
+            }
+            int batteryPct = -1;
+            boolean charging = false;
+            try {
+                Intent bat = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                if (bat != null) {
+                    int lvl = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                    if (lvl >= 0 && scale > 0) batteryPct = Math.round((lvl * 100f) / scale);
+                    int status = bat.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                    charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                            || status == BatteryManager.BATTERY_STATUS_FULL;
+                }
+            } catch (Exception ignored) { }
+            st.put("lowPowerMode", lowPower);
+            st.put("thermalState", thermal);
+            st.put("batteryPct", batteryPct);
+            st.put("charging", charging);
+        } catch (Exception ignored) { }
+        return st;
+    }
+
+    private void pushDeviceStateToWeb() {
+        mainHandler.post(() -> {
+            if (webView == null || !isTrustedExportUrl(webView.getUrl())) return;
+            String stateJson = buildDeviceStateJson().toString();
+            String js = "try{var s=" + stateJson + ";window.__lmxDeviceState=s;"
+                    + "if(typeof window.__lmxOnDeviceState==='function')window.__lmxOnDeviceState(s);}catch(e){}";
+            webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void injectNativeTelemetryHelper(WebView view) {
+        if (view == null) return;
+        String stateJson = buildDeviceStateJson().toString();
+        String js = "(function(){"
+                + "if(location.protocol!=='https:')return;"
+                + "var h=(location.hostname||'').toLowerCase();"
+                + "if(h!=='agar.io'&&h!=='www.agar.io'&&h!=='expanding.land'&&!h.endsWith('.expanding.land')&&h!=='www.legendmod.ml'&&h!=='legendmod.ml'&&h!=='jimboy3100.github.io')return;"
+                + "window.__lmxDeviceState=" + stateJson + ";"
+                + "if(window.lmxNative)return;"
+                + "window.lmxNative={"
+                + "platform:'android',"
+                + "haptic:function(kind){try{if(window.__lmxAndroid&&window.__lmxAndroid.nativeHaptic)window.__lmxAndroid.nativeHaptic(String(kind||'light'));}catch(e){}},"
+                + "getDeviceState:function(){try{if(window.__lmxAndroid&&window.__lmxAndroid.getDeviceState){var s=JSON.parse(window.__lmxAndroid.getDeviceState());window.__lmxDeviceState=s;return s;}}catch(e){}return window.__lmxDeviceState||{platform:'android',lowPowerMode:false,thermalState:'nominal',batteryPct:-1,charging:false};}"
+                + "};"
+                + "})();";
+        view.evaluateJavascript(js, null);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void performNativeHaptic(String kind) {
+        try {
+            Vibrator v = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) v = vm.getDefaultVibrator();
+            } else {
+                v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (v == null || !v.hasVibrator()) return;
+            String k = kind == null ? "light" : kind.toLowerCase(Locale.US);
+            long ms = 12L;
+            int amp = 110;
+            if ("medium".equals(k)) {
+                ms = 22L;
+                amp = 165;
+            } else if ("heavy".equals(k)) {
+                ms = 38L;
+                amp = 235;
+            } else if ("selection".equals(k)) {
+                ms = 8L;
+                amp = 80;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v.vibrate(VibrationEffect.createOneShot(ms, amp));
+            } else {
+                v.vibrate(ms);
+            }
+        } catch (Exception ignored) { }
+    }
+
     @Override
     protected void onDestroy() {
+        if (powerReceiver != null) {
+            try {
+                unregisterReceiver(powerReceiver);
+            } catch (Exception ignored) { }
+            powerReceiver = null;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backInvokedCallback != null) {
             try {
                 getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backInvokedCallback);
@@ -819,6 +954,18 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean isExtensionEnabled() {
             return isTrustedBridgeOrigin();
+        }
+
+        @JavascriptInterface
+        public void nativeHaptic(String kind) {
+            if (!checkUrlOnUiThread(MainActivity::isTrustedExportUrl)) return;
+            mainHandler.post(() -> performNativeHaptic(kind));
+        }
+
+        @JavascriptInterface
+        public String getDeviceState() {
+            if (!checkUrlOnUiThread(MainActivity::isTrustedExportUrl)) return "{}";
+            return buildDeviceStateJson().toString();
         }
 
         @JavascriptInterface

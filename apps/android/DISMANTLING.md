@@ -43,13 +43,14 @@ python apps/android/tools/inspect-apk.py $apk
 
 ## 2. New Architecture: `apps/android/legendmod-android/`
 
-`legendmod-android` is a zero-dependency native Android SDK `WebView` app (`minSdk 24`, `targetSdk 35`, `compileSdk 35`, `ml.legendmod.android`, `versionCode 9`, `versionName "3.2.0"`):
+`legendmod-android` is a zero-dependency native Android SDK `WebView` app (`minSdk 24`, `targetSdk 35`, `compileSdk 35`, `ml.legendmod.android`, `versionCode 10`, `versionName "3.3.0"`):
 
 - **`MainActivity.java`**:
   - Fullscreen sticky-immersive `WebView` (with Android 12+ SplashScreen theme in `values-v31/styles.xml`, Android 9+ `SHORT_EDGES` display cutout support, Android 13+ `OnBackInvokedCallback` back guard, and hardware keyboard/gamepad focus) opening `https://agar.io/` directly by default (no extra top browser bar or URL chrome).
   - Verified App Links (`android:autoVerify="true"` on `expanding.land`, `www.legendmod.ml`, `legendmod.ml` matching `.well-known/assetlinks.json`), `VIEW` handler for `agar.io` / `www.agar.io`, plus **Share-to-Play** (`ACTION_SEND` `text/plain` extracting shared game URLs or `#PARTY` codes).
+  - Native **Taptic/Vibration haptics & live Power/Thermal telemetry** (`window.lmxNative` reporting `lowPowerMode`, `thermalState`, `batteryPct`, `charging` and dispatching `window.__lmxOnDeviceState`) for `LMmobile` battery/thermal auto-scaling.
   - Native file chooser (`onShowFileChooser` for settings/theme/skin/replay imports) and `DownloadListener` supporting `blob:`/`data:`/`https:` exports via `ACTION_CREATE_DOCUMENT` / `DownloadManager`.
-  - Long-press launcher shortcuts (`res/xml/shortcuts.xml`) for **Agar.io** and **Expanding Land**.
+  - Long-press launcher shortcuts (`res/xml/shortcuts.xml`) for **Agar.io**, **Expanding Land**, and **LMmobile Arena**.
   - Hardware-accelerated Chromium `WebView` with JS, DOM storage, database storage, third-party + persistent `CookieManager`, zoom controls, landscape `sensorLandscape`.
   - Dynamic **Desktop Mode** UA (`buildDesktopUserAgent`): reads live `WebSettings.getDefaultUserAgent(this)` and extracts the system WebView's `Chrome/<version>` (no hardcoded obsolete Chromium version) + `setUseWideViewPort(true)` / `setLoadWithOverviewMode(true)`.
   - **Native Extension Bridge (`LmxBridge`, exposed as `window.__lmxAndroid`)**: strictly origin-checked (`isTrustedBridgeOrigin()` -> `https://agar.io` / `https://www.agar.io` only) and allowlisted (`fetchApprovedPage` permits only `https://www.legendmod.ml/play.html`, `https://jimboy3100.github.io/play.html`, and `/LMexpress/engine/captcha.html`). Never intercepts `agar.io` requests via `shouldInterceptRequest` so original TLS/Cloudflare/WebSocket behavior stays intact.

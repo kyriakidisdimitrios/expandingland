@@ -9,6 +9,9 @@ on:
       - "apps/ios/**"
       - ".github/workflows/build-ios.yml"
 
+permissions:
+  contents: write
+
 jobs:
   build-ios:
     name: Build Unsigned LegendMod IPA
@@ -66,3 +69,13 @@ jobs:
           name: LegendMod-iOS
           path: apps/ios/build/LegendMod-iOS.ipa
           retention-days: 30
+
+      - name: Publish rolling ios-latest GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-latest
+          name: LegendMod iOS (v3.3.0)
+          body: Unsigned LegendMod iOS IPA (`ml.legendmod.ios` v3.3.0). Install with AltStore, SideStore, or Sideloadly.
+          prerelease: true
+          make_latest: true
+          files: apps/ios/build/LegendMod-iOS.ipa

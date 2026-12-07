@@ -24,6 +24,33 @@
     <true/>
     <key>UIApplicationSupportsIndirectInputEvents</key>
     <true/>
+    <key>UIApplicationShortcutItems</key>
+    <array>
+        <dict>
+            <key>UIApplicationShortcutItemType</key>
+            <string>ml.legendmod.ios.agario</string>
+            <key>UIApplicationShortcutItemTitle</key>
+            <string>Play Agar.io</string>
+            <key>UIApplicationShortcutItemSubtitle</key>
+            <string>Desktop mode with Legend Mod</string>
+        </dict>
+        <dict>
+            <key>UIApplicationShortcutItemType</key>
+            <string>ml.legendmod.ios.expandingland</string>
+            <key>UIApplicationShortcutItemTitle</key>
+            <string>Play Expanding Land</string>
+            <key>UIApplicationShortcutItemSubtitle</key>
+            <string>Official multiplayer server</string>
+        </dict>
+        <dict>
+            <key>UIApplicationShortcutItemType</key>
+            <string>ml.legendmod.ios.lmmobile</string>
+            <key>UIApplicationShortcutItemTitle</key>
+            <string>LMmobile Arena</string>
+            <key>UIApplicationShortcutItemSubtitle</key>
+            <string>Mobile touch HUD &amp; presets</string>
+        </dict>
+    </array>
     <key>UILaunchScreen</key>
     <dict>
         <key>UIColorName</key>
