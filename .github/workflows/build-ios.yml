@@ -1,0 +1,68 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/ios/**"
+      - ".github/workflows/build-ios.yml"
+
+jobs:
+  build-ios:
+    name: Build Unsigned LegendMod IPA
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest available Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$XCODE_APP" ]; then
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: apps/ios
+        run: xcodegen generate
+
+      - name: Build unsigned Release iphoneos app
+        working-directory: apps/ios
+        run: |
+          xcodebuild \
+            -project LegendMod.xcodeproj \
+            -scheme LegendMod \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package unsigned IPA
+        working-directory: apps/ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/LegendMod.app"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/extension/chrome_shim_ios.js"
+          test -f "$APP_PATH/extension/content.js"
+          rm -rf build/ipa-stage
+          mkdir -p build/ipa-stage/Payload
+          cp -R "$APP_PATH" build/ipa-stage/Payload/LegendMod.app
+          cd build/ipa-stage
+          zip -qry ../LegendMod-iOS.ipa Payload
+          ls -lh ../LegendMod-iOS.ipa
+
+      - name: Upload LegendMod-iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LegendMod-iOS
+          path: apps/ios/build/LegendMod-iOS.ipa
+          retention-days: 30
