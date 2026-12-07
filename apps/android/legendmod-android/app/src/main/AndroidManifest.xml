@@ -30,15 +30,27 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="expanding.land" />
+                <data android:scheme="https" android:host="www.legendmod.ml" />
+                <data android:scheme="https" android:host="legendmod.ml" />
+            </intent-filter>
+
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="agar.io" />
                 <data android:scheme="https" android:host="www.agar.io" />
-                <data android:scheme="https" android:host="expanding.land" />
-                <data android:scheme="https" android:host="www.legendmod.ml" />
-                <data android:scheme="https" android:host="legendmod.ml" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
 
             <meta-data

@@ -141,19 +141,44 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction())) {
+        if (intent != null && (Intent.ACTION_VIEW.equals(intent.getAction()) || Intent.ACTION_SEND.equals(intent.getAction()))) {
             webView.loadUrl(resolveInitialUrl(intent));
         }
     }
 
     private String resolveInitialUrl(Intent intent) {
-        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
+        if (intent == null) return URL_AGARIO;
+        String action = intent.getAction();
+        if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
             Uri data = intent.getData();
             if ("https".equalsIgnoreCase(data.getScheme()) && isAllowedAppEntryHost(data.getHost())) {
                 return data.toString();
             }
         }
+        if (Intent.ACTION_SEND.equals(action) && "text/plain".equals(intent.getType())) {
+            String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
+            String resolved = extractSharedUrl(shared);
+            if (resolved != null) return resolved;
+        }
         return URL_AGARIO;
+    }
+
+    private static String extractSharedUrl(String shared) {
+        if (TextUtils.isEmpty(shared)) return null;
+        Matcher urlMatcher = Pattern.compile("https://[^\\s<>\"']+").matcher(shared);
+        while (urlMatcher.find()) {
+            try {
+                Uri u = Uri.parse(urlMatcher.group());
+                if ("https".equalsIgnoreCase(u.getScheme()) && isAllowedAppEntryHost(u.getHost())) {
+                    return u.toString();
+                }
+            } catch (Exception ignored) { }
+        }
+        Matcher partyMatcher = Pattern.compile("#([A-Za-z0-9]{4,12})\\b").matcher(shared.trim());
+        if (partyMatcher.find()) {
+            return URL_AGARIO + "#" + partyMatcher.group(1);
+        }
+        return null;
     }
 
     private void loadBundledScripts() {
@@ -188,6 +213,9 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT));
         webView.setBackgroundColor(Color.parseColor("#001424"));
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
+        webView.requestFocus();
         rootLayout.addView(webView);
 
         setContentView(rootLayout);
@@ -713,6 +741,7 @@ public class MainActivity extends Activity {
         super.onResume();
         if (webView != null) {
             webView.onResume();
+            webView.requestFocus();
         }
         applyImmersiveFullscreen();
     }

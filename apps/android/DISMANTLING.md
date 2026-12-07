@@ -43,10 +43,11 @@ python apps/android/tools/inspect-apk.py $apk
 
 ## 2. New Architecture: `apps/android/legendmod-android/`
 
-`legendmod-android` is a zero-dependency native Android SDK `WebView` app (`minSdk 24`, `targetSdk 35`, `compileSdk 35`, `ml.legendmod.android`, `versionCode 7`, `versionName "3.1.0"`):
+`legendmod-android` is a zero-dependency native Android SDK `WebView` app (`minSdk 24`, `targetSdk 35`, `compileSdk 35`, `ml.legendmod.android`, `versionCode 9`, `versionName "3.2.0"`):
 
 - **`MainActivity.java`**:
-  - Fullscreen sticky-immersive `WebView` (with Android 9+ `SHORT_EDGES` display cutout support and Android 13+ `OnBackInvokedCallback` back guard) opening `https://agar.io/` directly by default (no extra top browser bar or URL chrome), keeping `location.hostname === 'agar.io'` so Legend Mod runs identically to desktop `agar.io` (all Agar.io regions/servers, modes, party controls, and Private/Expanding Land visible).
+  - Fullscreen sticky-immersive `WebView` (with Android 12+ SplashScreen theme in `values-v31/styles.xml`, Android 9+ `SHORT_EDGES` display cutout support, Android 13+ `OnBackInvokedCallback` back guard, and hardware keyboard/gamepad focus) opening `https://agar.io/` directly by default (no extra top browser bar or URL chrome).
+  - Verified App Links (`android:autoVerify="true"` on `expanding.land`, `www.legendmod.ml`, `legendmod.ml` matching `.well-known/assetlinks.json`), `VIEW` handler for `agar.io` / `www.agar.io`, plus **Share-to-Play** (`ACTION_SEND` `text/plain` extracting shared game URLs or `#PARTY` codes).
   - Native file chooser (`onShowFileChooser` for settings/theme/skin/replay imports) and `DownloadListener` supporting `blob:`/`data:`/`https:` exports via `ACTION_CREATE_DOCUMENT` / `DownloadManager`.
   - Long-press launcher shortcuts (`res/xml/shortcuts.xml`) for **Agar.io** and **Expanding Land**.
   - Hardware-accelerated Chromium `WebView` with JS, DOM storage, database storage, third-party + persistent `CookieManager`, zoom controls, landscape `sensorLandscape`.
