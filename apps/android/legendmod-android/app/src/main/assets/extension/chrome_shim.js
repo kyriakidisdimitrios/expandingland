@@ -105,7 +105,8 @@
             get: function (keys, callback) {
                 var cb = typeof callback === 'function' ? callback : function () { };
                 try {
-                    var req = (keys === null || keys === undefined) ? '{}' : JSON.stringify(keys);
+                    var norm = typeof keys === 'string' ? [keys] : keys;
+                    var req = (norm === null || norm === undefined) ? '{}' : JSON.stringify(norm);
                     var raw = bridge.storageGet(req);
                     lastErr = null;
                     var parsed = parseJson(raw, {});
