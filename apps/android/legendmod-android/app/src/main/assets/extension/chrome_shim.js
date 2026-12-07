@@ -21,7 +21,7 @@
             return;
         }
         lastErr = null;
-        try { cb({ text: String(text || '') }); } catch (e) { }
+        try { cb({ data: String(text || '') }); } catch (e) { }
     };
 
     function parseJson(s, fallback) {
