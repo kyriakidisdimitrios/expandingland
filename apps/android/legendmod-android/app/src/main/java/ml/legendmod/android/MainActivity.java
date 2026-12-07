@@ -3,6 +3,9 @@ package ml.legendmod.android;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -11,18 +14,23 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.text.TextUtils;
+import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -30,6 +38,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -37,12 +47,16 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -55,6 +69,9 @@ public class MainActivity extends Activity {
 
     private static final String URL_AGARIO = "https://agar.io/";
     private static final String PREFS_EXT = "lmx_ext_storage";
+    private static final int REQUEST_FILE_CHOOSER = 1001;
+    private static final int REQUEST_SAVE_FILE = 1002;
+    private static final int MAX_EXPORT_BYTES = 16 * 1024 * 1024;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService netExecutor = Executors.newCachedThreadPool();
@@ -65,6 +82,12 @@ public class MainActivity extends Activity {
     private WebView webView;
     private AlertDialog popupDialog;
     private WebView popupWebView;
+
+    private ValueCallback<Uri[]> fileUploadCallback;
+    private byte[] pendingSaveBytes;
+    private String pendingSaveMime;
+    private volatile String activeBlobNonce = "";
+    private OnBackInvokedCallback backInvokedCallback;
 
     private String mobileUserAgent;
     private String desktopUserAgent;
@@ -81,6 +104,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        configureDisplayCutout();
 
         extPrefs = getSharedPreferences(PREFS_EXT, MODE_PRIVATE);
         extPrefs.edit().putString("enabled", "true").apply();
@@ -89,9 +113,26 @@ public class MainActivity extends Activity {
         buildUi();
         configureCookiesAndStorage();
         configureWebViewSettings();
+        configurePredictiveBackGuard();
         applyImmersiveFullscreen();
 
         webView.loadUrl(resolveInitialUrl(getIntent()));
+    }
+
+    private void configureDisplayCutout() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
+    }
+
+    private void configurePredictiveBackGuard() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            backInvokedCallback = this::handleBackNavigation;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, backInvokedCallback);
+        }
     }
 
     @Override
@@ -177,7 +218,7 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
 
-        // Origin-verified bridge: every method rejects non-agar.io hosts.
+        // Origin-verified bridge: extension methods reject non-agar.io hosts.
         webView.addJavascriptInterface(new LmxBridge(), "__lmxAndroid");
 
         webView.setWebViewClient(new WebViewClient() {
@@ -219,7 +260,157 @@ public class MainActivity extends Activity {
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
                 return handlePopupWindow(resultMsg);
             }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                return openFileChooser(callback, params);
+            }
         });
+
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) ->
+                handleWebDownload(url, contentDisposition, mimetype));
+    }
+
+    private boolean openFileChooser(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
+        if (fileUploadCallback != null) {
+            fileUploadCallback.onReceiveValue(null);
+            fileUploadCallback = null;
+        }
+        fileUploadCallback = callback;
+        try {
+            Intent intent = params != null ? params.createIntent() : new Intent(Intent.ACTION_GET_CONTENT);
+            if (params == null) {
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+            }
+            if (params != null && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            }
+            startActivityForResult(intent, REQUEST_FILE_CHOOSER);
+            return true;
+        } catch (Exception e) {
+            fileUploadCallback = null;
+            Toast.makeText(this, "No file chooser available", Toast.LENGTH_SHORT).show();
+            return false;
+        }
+    }
+
+    private void handleWebDownload(String url, String contentDisposition, String mimetype) {
+        if (TextUtils.isEmpty(url)) return;
+        String mime = !TextUtils.isEmpty(mimetype) ? mimetype : "application/octet-stream";
+        String filename = URLUtil.guessFileName(url, contentDisposition, mime);
+        if (url.startsWith("data:")) {
+            byte[] decoded = decodeDataUri(url);
+            if (decoded != null) {
+                promptSaveBytes(filename, mime, decoded);
+            }
+            return;
+        }
+        if (url.startsWith("blob:")) {
+            String nonce = UUID.randomUUID().toString();
+            activeBlobNonce = nonce;
+            String js = "(function(){if(!window.__lmxAndroid)return;"
+                    + "fetch(" + JSONObject.quote(url) + ").then(function(r){return r.blob();}).then(function(b){"
+                    + "var fr=new FileReader();fr.onloadend=function(){"
+                    + "window.__lmxAndroid.saveExportedFile(" + JSONObject.quote(nonce) + ","
+                    + JSONObject.quote(filename) + "," + JSONObject.quote(mime) + ",String(fr.result||''));};"
+                    + "fr.readAsDataURL(b);}).catch(function(){});})();";
+            webView.evaluateJavascript(js, null);
+            return;
+        }
+        if (url.startsWith("https://")) {
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) {
+                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                    String cookies = CookieManager.getInstance().getCookie(url);
+                    if (!TextUtils.isEmpty(cookies)) req.addRequestHeader("Cookie", cookies);
+                    req.addRequestHeader("User-Agent", desktopUserAgent);
+                    req.setMimeType(mime);
+                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
+                    dm.enqueue(req);
+                    Toast.makeText(this, "Downloading " + filename, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+            } catch (Exception ignored) { }
+            openExternal(Uri.parse(url));
+        }
+    }
+
+    private void promptSaveBytes(String filename, String mime, byte[] data) {
+        if (data == null || data.length == 0 || data.length > MAX_EXPORT_BYTES) {
+            Toast.makeText(this, "Export file empty or too large", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        pendingSaveBytes = data;
+        pendingSaveMime = !TextUtils.isEmpty(mime) ? mime : "application/octet-stream";
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(pendingSaveMime);
+            intent.putExtra(Intent.EXTRA_TITLE, TextUtils.isEmpty(filename) ? "export.dat" : filename);
+            startActivityForResult(intent, REQUEST_SAVE_FILE);
+        } catch (Exception e) {
+            pendingSaveBytes = null;
+            Toast.makeText(this, "Cannot save file on this device", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static byte[] decodeDataUri(String dataUri) {
+        try {
+            int comma = dataUri.indexOf(',');
+            if (comma < 0) return null;
+            String header = dataUri.substring(0, comma).toLowerCase(Locale.US);
+            String payload = dataUri.substring(comma + 1);
+            if (header.contains(";base64")) {
+                return Base64.decode(payload, Base64.DEFAULT);
+            }
+            return Uri.decode(payload).getBytes(StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_FILE_CHOOSER) {
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    List<Uri> list = new ArrayList<>();
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        Uri u = clip.getItemAt(i).getUri();
+                        if (u != null) list.add(u);
+                    }
+                    if (!list.isEmpty()) results = list.toArray(new Uri[0]);
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
+            if (fileUploadCallback != null) {
+                fileUploadCallback.onReceiveValue(results);
+                fileUploadCallback = null;
+            }
+            return;
+        }
+        if (requestCode == REQUEST_SAVE_FILE) {
+            byte[] bytes = pendingSaveBytes;
+            pendingSaveBytes = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null && bytes != null) {
+                try (OutputStream os = getContentResolver().openOutputStream(data.getData())) {
+                    if (os != null) {
+                        os.write(bytes);
+                        os.flush();
+                        Toast.makeText(this, "Saved successfully", Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(this, "Save failed: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            }
+        }
     }
 
     private void hideGoogleLoginInPage(WebView view) {
@@ -378,7 +569,8 @@ public class MainActivity extends Activity {
         String h = host.toLowerCase(Locale.US);
         return h.equals("agar.io") || h.equals("www.agar.io")
                 || h.equals("expanding.land") || h.endsWith(".expanding.land")
-                || h.equals("www.legendmod.ml") || h.equals("jimboy3100.github.io");
+                || h.equals("www.legendmod.ml") || h.equals("legendmod.ml")
+                || h.equals("jimboy3100.github.io");
     }
 
     private static boolean isAgarioHost(String url) {
@@ -388,6 +580,20 @@ public class MainActivity extends Activity {
             if (!"https".equalsIgnoreCase(u.getScheme())) return false;
             String h = u.getHost();
             return h != null && ("agar.io".equalsIgnoreCase(h) || "www.agar.io".equalsIgnoreCase(h));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean isTrustedExportUrl(String url) {
+        if (url == null) return false;
+        try {
+            Uri u = Uri.parse(url);
+            if (!"https".equalsIgnoreCase(u.getScheme())) return false;
+            String h = u.getHost();
+            if (h == null) return false;
+            String lower = h.toLowerCase(Locale.US);
+            return isAllowedAppEntryHost(lower);
         } catch (Exception e) {
             return false;
         }
@@ -439,14 +645,22 @@ public class MainActivity extends Activity {
     }
 
     private boolean isTrustedBridgeOrigin() {
+        return checkUrlOnUiThread(MainActivity::isAgarioHost);
+    }
+
+    private interface UrlPredicate {
+        boolean test(String url);
+    }
+
+    private boolean checkUrlOnUiThread(UrlPredicate predicate) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            return isAgarioHost(webView.getUrl());
+            return webView != null && predicate.test(webView.getUrl());
         }
         final AtomicBoolean allowed = new AtomicBoolean(false);
         final CountDownLatch latch = new CountDownLatch(1);
         mainHandler.post(() -> {
             try {
-                allowed.set(webView != null && isAgarioHost(webView.getUrl()));
+                allowed.set(webView != null && predicate.test(webView.getUrl()));
             } finally {
                 latch.countDown();
             }
@@ -516,8 +730,7 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().flush();
     }
 
-    @Override
-    public void onBackPressed() {
+    private void handleBackNavigation() {
         if (popupDialog != null && popupDialog.isShowing()) {
             closePopupWindow();
             return;
@@ -528,7 +741,7 @@ public class MainActivity extends Activity {
         }
         long now = System.currentTimeMillis();
         if (now - lastBackPressMs < 1800L) {
-            super.onBackPressed();
+            finish();
         } else {
             lastBackPressMs = now;
             Toast.makeText(this, "Press back again to exit", Toast.LENGTH_SHORT).show();
@@ -536,7 +749,22 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onBackPressed() {
+        handleBackNavigation();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && backInvokedCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backInvokedCallback);
+            } catch (Exception ignored) { }
+            backInvokedCallback = null;
+        }
+        if (fileUploadCallback != null) {
+            fileUploadCallback.onReceiveValue(null);
+            fileUploadCallback = null;
+        }
         closePopupWindow();
         if (webView != null) {
             rootLayout.removeView(webView);
@@ -630,6 +858,16 @@ public class MainActivity extends Activity {
                 }
                 ed.apply();
             } catch (Exception ignored) { }
+        }
+
+        @JavascriptInterface
+        public void saveExportedFile(final String nonce, final String filename, final String mimeType, final String dataUrl) {
+            if (TextUtils.isEmpty(nonce) || !nonce.equals(activeBlobNonce)) return;
+            activeBlobNonce = "";
+            if (!checkUrlOnUiThread(MainActivity::isTrustedExportUrl)) return;
+            byte[] decoded = decodeDataUri(dataUrl);
+            if (decoded == null) return;
+            mainHandler.post(() -> promptSaveBytes(filename, mimeType, decoded));
         }
 
         @JavascriptInterface
