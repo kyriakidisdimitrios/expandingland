@@ -37,10 +37,14 @@
     function watchGoogleLogin() {
         hideGoogleLogin();
         try {
-            if (typeof MutationObserver === 'function' && document.documentElement && !window.__lmxGplusObserver) {
+            if (typeof MutationObserver === 'function' && document.documentElement && window.__lmxGplusObservedRoot !== document.documentElement) {
+                if (window.__lmxGplusObserver && typeof window.__lmxGplusObserver.disconnect === 'function') {
+                    window.__lmxGplusObserver.disconnect();
+                }
                 var mo = new MutationObserver(hideGoogleLogin);
                 mo.observe(document.documentElement, { childList: true, subtree: true });
                 window.__lmxGplusObserver = mo;
+                window.__lmxGplusObservedRoot = document.documentElement;
             }
         } catch (e) { }
     }

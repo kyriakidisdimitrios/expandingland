@@ -45,6 +45,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -87,6 +88,7 @@ public class MainActivity extends Activity {
     private byte[] pendingSaveBytes;
     private String pendingSaveMime;
     private volatile String activeBlobNonce = "";
+    private ByteArrayOutputStream activeBlobStream;
     private OnBackInvokedCallback backInvokedCallback;
 
     private String mobileUserAgent;
@@ -309,31 +311,36 @@ public class MainActivity extends Activity {
         if (url.startsWith("blob:")) {
             String nonce = UUID.randomUUID().toString();
             activeBlobNonce = nonce;
+            activeBlobStream = null;
             String js = "(function(){if(!window.__lmxAndroid)return;"
                     + "fetch(" + JSONObject.quote(url) + ").then(function(r){return r.blob();}).then(function(b){"
+                    + "if(b.size>" + MAX_EXPORT_BYTES + ")return;"
                     + "var fr=new FileReader();fr.onloadend=function(){"
-                    + "window.__lmxAndroid.saveExportedFile(" + JSONObject.quote(nonce) + ","
-                    + JSONObject.quote(filename) + "," + JSONObject.quote(mime) + ",String(fr.result||''));};"
+                    + "var s=String(fr.result||'');var n=" + JSONObject.quote(nonce) + ";"
+                    + "var c=262144;for(var i=0;i<s.length;i+=c){window.__lmxAndroid.appendExportChunk(n,s.slice(i,i+c));}"
+                    + "window.__lmxAndroid.finishExport(n," + JSONObject.quote(filename) + "," + JSONObject.quote(mime) + ");};"
                     + "fr.readAsDataURL(b);}).catch(function(){});})();";
             webView.evaluateJavascript(js, null);
             return;
         }
         if (url.startsWith("https://")) {
-            try {
-                DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-                if (dm != null) {
-                    DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
-                    String cookies = CookieManager.getInstance().getCookie(url);
-                    if (!TextUtils.isEmpty(cookies)) req.addRequestHeader("Cookie", cookies);
-                    req.addRequestHeader("User-Agent", desktopUserAgent);
-                    req.setMimeType(mime);
-                    req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
-                    dm.enqueue(req);
-                    Toast.makeText(this, "Downloading " + filename, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-            } catch (Exception ignored) { }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                    if (dm != null) {
+                        DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+                        String cookies = CookieManager.getInstance().getCookie(url);
+                        if (!TextUtils.isEmpty(cookies)) req.addRequestHeader("Cookie", cookies);
+                        req.addRequestHeader("User-Agent", desktopUserAgent);
+                        req.setMimeType(mime);
+                        req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                        req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
+                        dm.enqueue(req);
+                        Toast.makeText(this, "Downloading " + filename, Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                } catch (Exception ignored) { }
+            }
             openExternal(Uri.parse(url));
         }
     }
@@ -427,9 +434,10 @@ public class MainActivity extends Activity {
                 + "var gis=document.getElementById('lm-gis-btn');"
                 + "if(gis)gis.style.setProperty('display','none','important');"
                 + "}catch(e){}};apply();"
-                + "try{if(typeof MutationObserver==='function'&&document.documentElement&&!window.__lmxGplusObserver){"
+                + "try{if(typeof MutationObserver==='function'&&document.documentElement&&window.__lmxGplusObservedRoot!==document.documentElement){"
+                + "if(window.__lmxGplusObserver&&typeof window.__lmxGplusObserver.disconnect==='function'){window.__lmxGplusObserver.disconnect();}"
                 + "var mo=new MutationObserver(apply);mo.observe(document.documentElement,{childList:true,subtree:true});"
-                + "window.__lmxGplusObserver=mo;}}catch(e){}})();";
+                + "window.__lmxGplusObserver=mo;window.__lmxGplusObservedRoot=document.documentElement;}}catch(e){}})();";
         view.evaluateJavascript(js, null);
     }
 
@@ -765,6 +773,8 @@ public class MainActivity extends Activity {
             fileUploadCallback.onReceiveValue(null);
             fileUploadCallback = null;
         }
+        pendingSaveBytes = null;
+        activeBlobStream = null;
         closePopupWindow();
         if (webView != null) {
             rootLayout.removeView(webView);
@@ -861,10 +871,29 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void saveExportedFile(final String nonce, final String filename, final String mimeType, final String dataUrl) {
+        public synchronized void appendExportChunk(final String nonce, final String chunk) {
+            if (TextUtils.isEmpty(nonce) || !nonce.equals(activeBlobNonce) || chunk == null) return;
+            if (!checkUrlOnUiThread(MainActivity::isTrustedExportUrl)) return;
+            if (activeBlobStream == null) {
+                activeBlobStream = new ByteArrayOutputStream();
+            }
+            if (activeBlobStream.size() + chunk.length() > (MAX_EXPORT_BYTES * 2L)) {
+                activeBlobNonce = "";
+                activeBlobStream = null;
+                return;
+            }
+            byte[] b = chunk.getBytes(StandardCharsets.UTF_8);
+            activeBlobStream.write(b, 0, b.length);
+        }
+
+        @JavascriptInterface
+        public synchronized void finishExport(final String nonce, final String filename, final String mimeType) {
             if (TextUtils.isEmpty(nonce) || !nonce.equals(activeBlobNonce)) return;
             activeBlobNonce = "";
-            if (!checkUrlOnUiThread(MainActivity::isTrustedExportUrl)) return;
+            ByteArrayOutputStream stream = activeBlobStream;
+            activeBlobStream = null;
+            if (stream == null || !checkUrlOnUiThread(MainActivity::isTrustedExportUrl)) return;
+            String dataUrl = new String(stream.toByteArray(), StandardCharsets.UTF_8);
             byte[] decoded = decodeDataUri(dataUrl);
             if (decoded == null) return;
             mainHandler.post(() -> promptSaveBytes(filename, mimeType, decoded));
