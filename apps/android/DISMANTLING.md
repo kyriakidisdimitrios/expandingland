@@ -43,12 +43,12 @@ python apps/android/tools/inspect-apk.py $apk
 
 ## 2. New Architecture: `apps/android/legendmod-android/`
 
-`legendmod-android` is a zero-dependency native Android SDK `WebView` app (`minSdk 24`, `targetSdk 35`, `compileSdk 35`, `ml.legendmod.android`, `versionCode 3`, `versionName "3.0.0"`):
+`legendmod-android` is a zero-dependency native Android SDK `WebView` app (`minSdk 24`, `targetSdk 35`, `compileSdk 35`, `ml.legendmod.android`, `versionCode 4`, `versionName "3.0.1"`):
 
 - **`MainActivity.java`**:
-  - Hardware-accelerated Chromium `WebView` with JS, DOM storage, database storage, third-party + persistent `CookieManager`, zoom controls, landscape `sensorLandscape`, and sticky immersive fullscreen.
+  - Fullscreen sticky-immersive `WebView` opening `https://agar.io/` directly by default (no extra top browser bar or URL chrome), keeping `location.hostname === 'agar.io'` so Legend Mod runs identically to desktop `agar.io` (all Agar.io regions/servers, modes, party controls, and Private/Expanding Land visible).
+  - Hardware-accelerated Chromium `WebView` with JS, DOM storage, database storage, third-party + persistent `CookieManager`, zoom controls, landscape `sensorLandscape`.
   - Dynamic **Desktop Mode** UA (`buildDesktopUserAgent`): reads live `WebSettings.getDefaultUserAgent(this)` and extracts the system WebView's `Chrome/<version>` (no hardcoded obsolete Chromium version) + `setUseWideViewPort(true)` / `setLoadWithOverviewMode(true)`.
-  - Floating **`LM ▾`** drawer: quick switch between `https://expanding.land/`, `https://agar.io/` (Mod), `https://agar.io/normal` (Vanilla), any custom HTTPS URL, `Desktop Mode` toggle, `Legend Mod Extension` toggle, and live load/error diagnostics.
   - **Native Extension Bridge (`LmxBridge`, exposed as `window.__lmxAndroid`)**: strictly origin-checked (`isTrustedBridgeOrigin()` -> `https://agar.io` / `https://www.agar.io` only) and allowlisted (`fetchApprovedPage` permits only `https://www.legendmod.ml/play.html`, `https://jimboy3100.github.io/play.html`, and `/LMexpress/engine/captcha.html`). Never intercepts `agar.io` requests via `shouldInterceptRequest` so original TLS/Cloudflare/WebSocket behavior stays intact.
   - **Auth & Lifecycle:** `onCreateWindow` handles OAuth popups while delegating `accounts.google.com` to the system browser (Google restricts embedded WebView sign-in); `onPause` dispatches `blur` + held-key release (`_lmMobileFeedStop`, `__lmVanillaReleaseHeld`, `macroFeed(false)`) and flushes cookies.
 - **`assets/extension/`**:
