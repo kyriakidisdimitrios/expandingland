@@ -195,12 +195,15 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (url != null && isAgarioHost(url) && !isAuthOrChallengePath(url)) {
-                    if (url.toLowerCase(Locale.US).contains("/normal")) {
-                        injectDesktopViewportForVanilla(view);
+                if (url != null) {
+                    hideGoogleLoginInPage(view);
+                    if (isAgarioHost(url) && !isAuthOrChallengePath(url)) {
+                        if (url.toLowerCase(Locale.US).contains("/normal")) {
+                            injectDesktopViewportForVanilla(view);
+                        }
+                        injectExtensionBootstrap(view);
+                        view.evaluateJavascript(scriptVanillaControls, null);
                     }
-                    injectExtensionBootstrap(view);
-                    view.evaluateJavascript(scriptVanillaControls, null);
                 }
                 CookieManager.getInstance().flush();
             }
@@ -217,6 +220,26 @@ public class MainActivity extends Activity {
                 return handlePopupWindow(resultMsg);
             }
         });
+    }
+
+    private void hideGoogleLoginInPage(WebView view) {
+        String js = "(function(){if(!window.__lmxAndroid)return;"
+                + "var apply=function(){try{if(!document||!document.documentElement)return;"
+                + "if(!document.getElementById('lm-android-hide-gplus')){"
+                + "var s=document.createElement('style');s.id='lm-android-hide-gplus';"
+                + "s.textContent='#gplusLogin,#lm-gis-btn,.btn-gplus{display:none!important;}';"
+                + "(document.head||document.documentElement).appendChild(s);}"
+                + "var g=document.getElementById('gplusLogin');"
+                + "if(g){g.style.setProperty('display','none','important');"
+                + "if(g.parentElement&&g.parentElement.classList&&g.parentElement.classList.contains('row')){"
+                + "g.parentElement.style.setProperty('display','none','important');}}"
+                + "var gis=document.getElementById('lm-gis-btn');"
+                + "if(gis)gis.style.setProperty('display','none','important');"
+                + "}catch(e){}};apply();"
+                + "try{if(typeof MutationObserver==='function'&&document.documentElement&&!window.__lmxGplusObserver){"
+                + "var mo=new MutationObserver(apply);mo.observe(document.documentElement,{childList:true,subtree:true});"
+                + "window.__lmxGplusObserver=mo;}}catch(e){}})();";
+        view.evaluateJavascript(js, null);
     }
 
     private void injectDesktopViewportForVanilla(WebView view) {

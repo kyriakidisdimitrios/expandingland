@@ -11,6 +11,40 @@
     var lastErr = null;
     var changeListeners = [];
 
+    function hideGoogleLogin() {
+        try {
+            if (!document || !document.documentElement) return;
+            var css = '#gplusLogin,#lm-gis-btn,.btn-gplus{display:none!important;}';
+            var st = document.getElementById('lm-android-hide-gplus');
+            if (!st) {
+                st = document.createElement('style');
+                st.id = 'lm-android-hide-gplus';
+                st.textContent = css;
+                (document.head || document.documentElement).appendChild(st);
+            }
+            var g = document.getElementById('gplusLogin');
+            if (g) {
+                g.style.setProperty('display', 'none', 'important');
+                if (g.parentElement && g.parentElement.classList && g.parentElement.classList.contains('row')) {
+                    g.parentElement.style.setProperty('display', 'none', 'important');
+                }
+            }
+            var gis = document.getElementById('lm-gis-btn');
+            if (gis) gis.style.setProperty('display', 'none', 'important');
+        } catch (e) { }
+    }
+
+    function watchGoogleLogin() {
+        hideGoogleLogin();
+        try {
+            if (typeof MutationObserver === 'function' && document.documentElement && !window.__lmxGplusObserver) {
+                var mo = new MutationObserver(hideGoogleLogin);
+                mo.observe(document.documentElement, { childList: true, subtree: true });
+                window.__lmxGplusObserver = mo;
+            }
+        } catch (e) { }
+    }
+
     window.__lmxResolveFetch = function (id, ok, status, text, errorMsg) {
         var cb = pending[id];
         if (!cb) return;
@@ -22,6 +56,7 @@
         }
         lastErr = null;
         try { cb({ data: String(text || '') }); } catch (e) { }
+        watchGoogleLogin();
     };
 
     function parseJson(s, fallback) {
@@ -70,7 +105,7 @@
                     var raw = bridge.storageGet(req);
                     lastErr = null;
                     var parsed = parseJson(raw, {});
-                    setTimeout(function () { cb(parsed); }, 0);
+                    setTimeout(function () { cb(parsed); watchGoogleLogin(); }, 0);
                 } catch (e) {
                     lastErr = { message: String(e && e.message ? e.message : e) };
                     setTimeout(function () { try { cb(null); } finally { lastErr = null; } }, 0);
