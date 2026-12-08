@@ -197,6 +197,7 @@
       border: 0;
     }
   </style>
+  <noscript><style>html,body{height:auto;min-height:100%;overflow:auto;}#game-frame{display:none;}</style></noscript>
 <link rel="alternate" type="application/ld+json" href="https://expanding.land/knowledge/graph.jsonld">
     <!-- texts in the visitor's language (Legend Mod's language packs, developers/i18n) -->
     <script src="https://www.legendmod.ml/lib/lm-i18n.js" data-areas="site-expandingland" charset="utf-8"></script>
@@ -244,61 +245,120 @@
       var IFRAME_ORIGINS = ['https://www.legendmod.ml', 'https://jimboy3100.github.io', 'https://legendmod.ml'];
       var STORAGE_KEY = 'legendmod_discord_pending';
       var MSG_TYPE = 'legendmod_discord_login';
+      var ACK_TYPE = 'legendmod_discord_ack';
+      var PENDING_TTL_MS = 300000;
+      var retryTimer = null;
+      var activeNonce = '';
 
       function getFrame() { return document.getElementById('game-frame'); }
 
+      function stopRetryTimer() {
+        if (retryTimer !== null) { clearInterval(retryTimer); retryTimer = null; }
+      }
+
+      function clearPendingIfMatch(nonce) {
+        try {
+          var raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return;
+          if (!nonce) { localStorage.removeItem(STORAGE_KEY); return; }
+          var parsed = JSON.parse(raw);
+          if (!parsed || parsed.nonce === nonce) {
+            localStorage.removeItem(STORAGE_KEY);
+          }
+        } catch (e) {
+          try { localStorage.removeItem(STORAGE_KEY); } catch (_) { }
+        }
+      }
+
       function relayToIframe(discordData) {
+        if (!discordData || !discordData.token || !discordData.nonce) return false;
         var frame = getFrame();
-        if (!frame || !frame.contentWindow) return;
+        if (!frame || !frame.contentWindow) return false;
         var msg = { type: MSG_TYPE, data: discordData };
+        var posted = false;
         for (var i = 0; i < IFRAME_ORIGINS.length; i++) {
           try {
             frame.contentWindow.postMessage(msg, IFRAME_ORIGINS[i]);
+            posted = true;
           } catch (e) { }
         }
-        console.log('[EL Relay] Forwarded Discord data into iframe');
-        // Clean up
-        try { localStorage.removeItem(STORAGE_KEY); } catch (e) { }
+        return posted;
       }
+
+      function scheduleDeliveryRetries(discordData) {
+        activeNonce = discordData.nonce || '';
+        stopRetryTimer();
+        var attempts = 0;
+        relayToIframe(discordData);
+        retryTimer = setInterval(function () {
+          attempts++;
+          if (attempts >= 10 || !activeNonce || activeNonce !== discordData.nonce) {
+            stopRetryTimer();
+            return;
+          }
+          relayToIframe(discordData);
+        }, 500);
+      }
+
+      function checkPendingStorage() {
+        try {
+          var raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return;
+          var parsed = JSON.parse(raw);
+          if (!parsed || !parsed.token || !parsed.nonce) {
+            localStorage.removeItem(STORAGE_KEY);
+            return;
+          }
+          if (typeof parsed.createdAt === 'number' && (Date.now() - parsed.createdAt) > PENDING_TTL_MS) {
+            clearPendingIfMatch(parsed.nonce);
+            return;
+          }
+          scheduleDeliveryRetries(parsed);
+        } catch (e) {
+          try { localStorage.removeItem(STORAGE_KEY); } catch (_) { }
+        }
+      }
+
+      // Remove pending storage only when confirmed received by game iframe (or expired)
+      window.addEventListener('message', function (event) {
+        if (event.data && event.data.type === ACK_TYPE && event.data.accepted === true &&
+            IFRAME_ORIGINS.indexOf(event.origin) !== -1 && typeof event.data.nonce === 'string') {
+          var frame = getFrame();
+          if (frame && frame.contentWindow && event.source === frame.contentWindow) {
+            if (activeNonce === event.data.nonce) activeNonce = '';
+            stopRetryTimer();
+            clearPendingIfMatch(event.data.nonce);
+          }
+          return;
+        }
+        if (event.origin !== 'https://expanding.land') return;
+        if (event.data && event.data.type === MSG_TYPE && event.data.data) {
+          scheduleDeliveryRetries(event.data.data);
+        }
+      });
 
       // Method 1: BroadcastChannel (same-origin, from callback popup)
       try {
         var bc = new BroadcastChannel('legendmod_discord_expanding');
         bc.onmessage = function (event) {
           if (event.data && event.data.type === MSG_TYPE && event.data.data) {
-            console.log('[EL Relay] Received via BroadcastChannel');
-            relayToIframe(event.data.data);
+            scheduleDeliveryRetries(event.data.data);
           }
         };
       } catch (e) { }
 
-      // Method 2: Listen for postMessage from callback popup
-      window.addEventListener('message', function (event) {
-        if (event.origin !== 'https://expanding.land') return;
-        if (event.data && event.data.type === MSG_TYPE && event.data.data) {
-          console.log('[EL Relay] Received via postMessage');
-          relayToIframe(event.data.data);
-        }
+      // Method 2: Storage events and focus/visibility/frame load recovery (not tied to page age)
+      window.addEventListener('storage', function (event) {
+        if (event.key === STORAGE_KEY || event.key === null) checkPendingStorage();
       });
-
-      // Method 3: Poll localStorage for pending Discord data
-      // (most reliable — callback popup writes here, we read it)
-      var pollCount = 0;
-      var poll = setInterval(function () {
-        pollCount++;
-        if (pollCount > 120) { clearInterval(poll); return; } // stop after 2 min
-        try {
-          var data = localStorage.getItem(STORAGE_KEY);
-          if (data) {
-            clearInterval(poll);
-            var parsed = JSON.parse(data);
-            if (parsed && parsed.token) {
-              console.log('[EL Relay] Found pending Discord data in localStorage');
-              relayToIframe(parsed);
-            }
-          }
-        } catch (e) { }
-      }, 1000);
+      window.addEventListener('focus', checkPendingStorage);
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) checkPendingStorage();
+      });
+      window.addEventListener('pagehide', stopRetryTimer);
+      var frameEl = getFrame();
+      if (frameEl) frameEl.addEventListener('load', checkPendingStorage);
+      checkPendingStorage();
     })();
   </script>
 

@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'; script-src https://www.legendmod.ml https://cdn.jsdelivr.net/gh/jimboy3100/jimboy3100.github.io@master/ 'sha256-r4YsiWFeuEfNcvxqJPNHjeihWUWiopO6VQQGUIIt5Vw='">
   <title>Discord Login - Expanding Land</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -66,10 +68,10 @@
       <p data-i18n="site.expandingland.callback.connectingToDiscord" class="status">Connecting to Discord...</p>
     </div>
     <div id="done" style="display:none">
-      <h2 data-i18n="site.expandingland.callback.discordLinked" class="success">✅ Discord Linked!</h2>
-      <p data-i18n="site.expandingland.callback.closingThisWindow" class="status">Closing this window...</p>
+      <h2 id="done-title">Completing login...</h2>
+      <p id="done-status" class="status">Authorization sent to Expanding Land. Return to the game window to complete sign-in.</p>
       <p data-i18n-html="site.expandingland.callback.ifThisWindowDoesn" class="info">If this window doesn't close,
-        <a href="javascript:window.close()" class="btn" style="padding:8px 16px;font-size:0.9em">Close Window</a></p>
+        <a href="#" data-lm-close-window class="btn" style="padding:8px 16px;font-size:0.9em">Close Window</a></p>
     </div>
     <div id="error-msg" style="display:none">
       <h2 data-i18n="site.expandingland.callback.loginFailed" class="error">Login Failed</h2>
@@ -81,6 +83,14 @@
   </div>
 
   <script>
+    document.addEventListener('click', function (ev) {
+      var target = ev.target;
+      var btn = target instanceof Element ? target.closest('[data-lm-close-window]') : null;
+      if (!btn) return;
+      ev.preventDefault();
+      window.close();
+    });
+
     var debugEl = document.getElementById('debug');
     function dbg(msg) {
       console.log('[CALLBACK] ' + msg);
@@ -115,9 +125,11 @@
       var urlParams = new URLSearchParams(window.location.search);
       var code = urlParams.get('code');
       var error = urlParams.get('error');
+      var rawState = urlParams.get('state');
+      try { if (window.history && typeof window.history.replaceState === 'function') window.history.replaceState(null, '', window.location.pathname); } catch (_) { }
 
       if (error) {
-        showError('Discord denied access: ' + (urlParams.get('error_description') || error));
+        showError('Discord authorization was cancelled or denied. Return to the game and try again.');
         return;
       }
       if (!code) {
@@ -125,7 +137,7 @@
         return;
       }
 
-      var state = parseDiscordState(urlParams.get('state'));
+      var state = parseDiscordState(rawState);
       if (!state) {
         showError('This login was not started by Legend Mod. Please try logging in again from the game.');
         return;
@@ -141,39 +153,73 @@
         avatar: '',
         email: '',
         token: code,
-        nonce: state.nonce
+        nonce: state.nonce,
+        createdAt: Date.now()
       };
       var msg = { type: 'legendmod_discord_login', data: discordData };
+      var sentStorage = false;
+      var sentPost = false;
+      var sentBc = false;
+      var acked = false;
+      var ackTimer = null;
+      var bc = null;
 
-      /*
-       * STRATEGY: This callback page is on expanding.land.
-       * The game (play.html) runs inside an iframe at jimboy3100.github.io.
-       * Chrome's storage partitioning means we CANNOT use localStorage or
-       * BroadcastChannel to talk to a different origin's iframe.
-       *
-       * What DOES work:
-       * 1. Store data in expanding.land's localStorage
-       * 2. The expanding.land parent page (index.html) watches for this
-       *    and forwards it into the iframe via postMessage
-       * 3. Also try window.opener.postMessage as a fast path
-       */
-
-      /* Method 1: Store in expanding.land's localStorage.
-       * The parent page (index.html) polls for this. */
-      try {
-        localStorage.setItem('legendmod_discord_pending', JSON.stringify(discordData));
-        dbg('localStorage SET on expanding.land origin — OK');
-      } catch(e) {
-        dbg('localStorage failed: ' + e.message);
+      function isAck(d) {
+        return !!(d && d.type === 'legendmod_discord_ack' && d.accepted === true && d.nonce === state.nonce);
       }
 
-      /* Method 2: postMessage to opener (may be the iframe or parent), only to the origin
-       * that started the login: the browser drops it for any other page */
+      function stopAck() {
+        if (ackTimer !== null) { try { clearTimeout(ackTimer); } catch (_) { } ackTimer = null; }
+        window.removeEventListener('message', onAck);
+        window.removeEventListener('storage', onAckStorage);
+        if (bc) { try { bc.onmessage = null; bc.close(); } catch (_) { } bc = null; }
+      }
+
+      function confirmDelivery(via) {
+        if (acked) return;
+        acked = true;
+        stopAck();
+        dbg('Confirmed handoff via ' + via);
+        var stEl = document.getElementById('done-status');
+        if (stEl) stEl.textContent = 'Authorization handed off — returning to the game window...';
+        setTimeout(function() {
+          dbg('Attempting to close popup...');
+          window.close();
+        }, 800);
+      }
+
+      function onAck(ev) {
+        if (ALLOWED_ORIGINS.indexOf(ev.origin) === -1) return;
+        if (isAck(ev.data)) confirmDelivery('postMessage');
+      }
+
+      function onAckStorage(ev) {
+        if (ev.key === 'legendmod_discord_pending' && !ev.newValue && sentStorage) {
+          confirmDelivery('storage-consumed');
+        }
+      }
+
+      window.addEventListener('message', onAck);
+      window.addEventListener('storage', onAckStorage);
+
+      /* Method 1: BroadcastChannel on expanding.land origin */
+      try {
+        bc = new BroadcastChannel('legendmod_discord_expanding');
+        bc.onmessage = function (ev) { if (isAck(ev.data)) confirmDelivery('BroadcastChannel'); };
+        bc.postMessage(msg);
+        sentBc = true;
+        dbg('BroadcastChannel sent on expanding.land origin');
+      } catch(e) {
+        bc = null;
+        dbg('BroadcastChannel failed: ' + e.message);
+      }
+
+      /* Method 2: postMessage to opener (exact validated origin), only when opener is present */
       if (window.opener) {
         try {
           window.opener.postMessage(msg, state.origin);
+          sentPost = true;
           dbg('postMessage sent to opener!');
-          /* Also try reaching game frames inside the opener (the same origin only) */
           try {
             for (var i = 0; i < window.opener.frames.length; i++) {
               window.opener.frames[i].postMessage(msg, state.origin);
@@ -189,25 +235,34 @@
         dbg('window.opener is null');
       }
 
-      /* Method 3: BroadcastChannel on expanding.land origin */
-      try {
-        var bc = new BroadcastChannel('legendmod_discord_expanding');
-        bc.postMessage(msg);
-        dbg('BroadcastChannel sent on expanding.land origin');
-        bc.close();
-      } catch(e) {
-        dbg('BroadcastChannel failed: ' + e.message);
+      /* Method 3: Store short-lived pending record only when direct channels did not acknowledge immediately, or as wrapper fallback */
+      if (!acked) {
+        try {
+          localStorage.setItem('legendmod_discord_pending', JSON.stringify(discordData));
+          sentStorage = true;
+          dbg('localStorage SET on expanding.land origin — OK');
+        } catch(e) {
+          dbg('localStorage failed: ' + e.message);
+        }
       }
 
-      /* Show success UI */
+      if (!sentStorage && !sentPost && !sentBc) {
+        stopAck();
+        showError('Could not deliver authorization to the game window. Return to Expanding Land and try again.');
+        return;
+      }
+
+      /* Show neutral completion UI (never claim Discord Linked before backend confirms login) */
       document.getElementById('loading').style.display = 'none';
       document.getElementById('done').style.display = 'block';
 
-      /* Auto-close after 2 seconds */
-      setTimeout(function() {
-        dbg('Attempting to close popup...');
-        window.close();
-      }, 2000);
+      ackTimer = setTimeout(function() {
+        ackTimer = null;
+        if (acked) return;
+        stopAck();
+        var stEl = document.getElementById('done-status');
+        if (stEl) stEl.textContent = 'Authorization was sent, but the game window has not confirmed receipt yet. Return to the game tab, or close this window and try again.';
+      }, 4000);
     })();
 
     function showError(msg) {
