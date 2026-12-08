@@ -292,7 +292,7 @@
         relayToIframe(discordData);
         retryTimer = setInterval(function () {
           attempts++;
-          if (attempts >= 10 || !activeNonce || activeNonce !== discordData.nonce) {
+          if (attempts >= 40 || !activeNonce || activeNonce !== discordData.nonce) {
             stopRetryTimer();
             return;
           }
@@ -320,6 +320,8 @@
       }
 
       // Remove pending storage only when confirmed received by game iframe (or expired)
+      var ackChannel = null;
+      try { ackChannel = new BroadcastChannel('legendmod_discord_expanding'); } catch (e) { ackChannel = null; }
       window.addEventListener('message', function (event) {
         if (event.data && event.data.type === ACK_TYPE && event.data.accepted === true &&
             IFRAME_ORIGINS.indexOf(event.origin) !== -1 && typeof event.data.nonce === 'string') {
@@ -328,6 +330,9 @@
             if (activeNonce === event.data.nonce) activeNonce = '';
             stopRetryTimer();
             clearPendingIfMatch(event.data.nonce);
+            if (ackChannel) {
+              try { ackChannel.postMessage({ type: ACK_TYPE, nonce: event.data.nonce, accepted: true }); } catch (e2) { }
+            }
           }
           return;
         }
@@ -339,7 +344,7 @@
 
       // Method 1: BroadcastChannel (same-origin, from callback popup)
       try {
-        var bc = new BroadcastChannel('legendmod_discord_expanding');
+        var bc = ackChannel || new BroadcastChannel('legendmod_discord_expanding');
         bc.onmessage = function (event) {
           if (event.data && event.data.type === MSG_TYPE && event.data.data) {
             scheduleDeliveryRetries(event.data.data);
