@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'; script-src https://www.legendmod.ml https://cdn.jsdelivr.net/gh/jimboy3100/jimboy3100.github.io@master/ 'sha256-D9tI2Yw9gJKrDNxHA8eAZQJqvWneke/crhu0HmYR8cg='">
+  <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'; script-src https://www.legendmod.ml https://cdn.jsdelivr.net/gh/jimboy3100/jimboy3100.github.io@master/ 'sha256-O6cIHNOJFZ8Y17L03MtwBIteUjOLVSFNqg8TtW4ZZPk='">
   <title>Discord Login - Expanding Land</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -164,6 +164,8 @@
       var ackTimer = null;
       var bc = null;
 
+      var ackStorageKey = 'legendmod_discord_ack_' + state.nonce;
+
       function isAck(d) {
         return !!(d && d.type === 'legendmod_discord_ack' && d.accepted === true && d.nonce === state.nonce);
       }
@@ -188,6 +190,7 @@
             }
           } catch (_) { }
         }
+        try { localStorage.removeItem(ackStorageKey); } catch (_) { }
         dbg('Confirmed handoff via ' + via);
         var stEl = document.getElementById('done-status');
         if (stEl) stEl.textContent = 'Authorization handed off — returning to the game window...';
@@ -203,9 +206,11 @@
       }
 
       function onAckStorage(ev) {
-        if (ev.key === 'legendmod_discord_pending' && !ev.newValue && sentStorage) {
-          confirmDelivery('storage-consumed');
-        }
+        if (ev.key !== ackStorageKey || !ev.newValue) return;
+        try {
+          var parsedAck = JSON.parse(ev.newValue);
+          if (isAck(parsedAck)) confirmDelivery('storage-ack');
+        } catch (_) { }
       }
 
       window.addEventListener('message', onAck);

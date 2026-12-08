@@ -288,20 +288,38 @@
       function scheduleDeliveryRetries(discordData) {
         activeNonce = discordData.nonce || '';
         stopRetryTimer();
+        var timerNonce = activeNonce;
         var attempts = 0;
         relayToIframe(discordData);
         retryTimer = setInterval(function () {
           attempts++;
-          if (attempts >= 40 || !activeNonce || activeNonce !== discordData.nonce) {
-            stopRetryTimer();
+          if (attempts >= 40 || !activeNonce || activeNonce !== timerNonce) {
+            if (activeNonce === timerNonce || !activeNonce) stopRetryTimer();
             return;
           }
           relayToIframe(discordData);
         }, 500);
       }
 
+      function clearStaleAckRecords() {
+        try {
+          var now = Date.now(), toDelete = [];
+          for (var i = 0; i < localStorage.length; i++) {
+            var k = localStorage.key(i);
+            if (!k || k.indexOf('legendmod_discord_ack_') !== 0) continue;
+            var raw = localStorage.getItem(k);
+            try {
+              var p = raw ? JSON.parse(raw) : null;
+              if (!p || typeof p.at !== 'number' || (now - p.at) > 120000) toDelete.push(k);
+            } catch (e) { toDelete.push(k); }
+          }
+          for (var j = 0; j < toDelete.length; j++) localStorage.removeItem(toDelete[j]);
+        } catch (e) { }
+      }
+
       function checkPendingStorage() {
         try {
+          clearStaleAckRecords();
           var raw = localStorage.getItem(STORAGE_KEY);
           if (!raw) return;
           var parsed = JSON.parse(raw);
@@ -327,9 +345,15 @@
             IFRAME_ORIGINS.indexOf(event.origin) !== -1 && typeof event.data.nonce === 'string') {
           var frame = getFrame();
           if (frame && frame.contentWindow && event.source === frame.contentWindow) {
-            if (activeNonce === event.data.nonce) activeNonce = '';
-            stopRetryTimer();
+            if (activeNonce === event.data.nonce) {
+              activeNonce = '';
+              stopRetryTimer();
+            }
             clearPendingIfMatch(event.data.nonce);
+            clearStaleAckRecords();
+            try {
+              localStorage.setItem('legendmod_discord_ack_' + event.data.nonce, JSON.stringify({ type: ACK_TYPE, nonce: event.data.nonce, accepted: true, at: Date.now() }));
+            } catch (eAck) { }
             if (ackChannel) {
               try { ackChannel.postMessage({ type: ACK_TYPE, nonce: event.data.nonce, accepted: true }); } catch (e2) { }
             }
