@@ -98,4 +98,4 @@ python ..\tools\inspect-apk.py $apk
 
 ### Publish Binary Download
 Copy the verified `app-release.apk` to:
-- `jimboy3100.github.io\LMexpress\mobileApp\ExpandingLand-v2.apk` (preserves the public GitHub raw download links on `index.html`, `extras/legendffa.html`, and i18n translations).
+- `jimboy3100.github.io\LMexpress\mobileApp\LegendMod-Android.apk` (the current public Legend Mod Android download). Do not recreate or publish `ExpandingLand-v2.apk`; the standalone legacy app and its website download links have been retired.
