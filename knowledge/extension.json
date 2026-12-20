@@ -10,7 +10,6 @@
   "permissions": ["storage", "declarativeNetRequest"],
   "hostPermissions": [
     "agar.io",
-    "jimboy3100.github.io",
     "legendmod.ml",
     "sigmally.com",
     "senpa.io",

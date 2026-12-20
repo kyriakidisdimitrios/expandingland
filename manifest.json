@@ -14,25 +14,25 @@
   "lang": "en",
   "icons": [
     {
-      "src": "https://jimboy3100.github.io/banners/icon192.png",
+      "src": "https://www.legendmod.ml/banners/icon192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "https://jimboy3100.github.io/banners/icon192.png",
+      "src": "https://www.legendmod.ml/banners/icon192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "https://jimboy3100.github.io/banners/icon512.png",
+      "src": "https://www.legendmod.ml/banners/icon512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "https://jimboy3100.github.io/banners/icon512.png",
+      "src": "https://www.legendmod.ml/banners/icon512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -40,7 +40,7 @@
   ],
   "screenshots": [
     {
-      "src": "https://jimboy3100.github.io/banners/expanding-land.png",
+      "src": "https://www.legendmod.ml/banners/expanding-land.png",
       "sizes": "1536x1024",
       "type": "image/png",
       "form_factor": "wide",
@@ -48,7 +48,6 @@
     }
   ],
   "scope_extensions": [
-    { "type": "origin", "origin": "https://jimboy3100.github.io" },
     { "type": "origin", "origin": "https://legendmod.ml" }
   ],
   "related_applications": [],
