@@ -132,11 +132,6 @@
       "url": "https://www.legendmod.ml/nicks/"
     },
     {
-      "name": "Compare page",
-      "description": "Side-by-side comparison of Legend Mod, Delta, Agar2 and other mods.",
-      "url": "https://www.legendmod.ml/compare.html"
-    },
-    {
       "name": "Knowledge hub",
       "description": "Machine-readable project facts, JSON-LD knowledge graph, and public API for LLMs and search engines.",
       "url": "https://www.legendmod.ml/knowledge/"
